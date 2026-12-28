@@ -1,4 +1,3 @@
-# Test de déclenchement CI GitHub Actionsimport pandas as pd
 import pytest
 
 # Schémas minimaux attendus pour chaque source brute
@@ -9,6 +8,7 @@ REQUIRED_COLS = {
     "bodacc": {"siren", "dateparution", "familleavis"},
 }
 
+# Test de déclenchement CI GitHub Actionsimport pandas as pd
 
 @pytest.mark.parametrize("source,expected_cols", REQUIRED_COLS.items())
 def test_extraction_schema_contract(source, expected_cols):
