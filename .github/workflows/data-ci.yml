@@ -26,12 +26,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache : pip
+          cache: "pip"
+          cache-dependency-path: "src/requirements.txt"
 
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest ruff pandas numpy requests ray 
+          pip install pytest ruff pandas numpy requests ray
 
       - name: Lint code (ruff)
         run: ruff check src/pipeline_ray_btp43.py tests/ --exit-zero
