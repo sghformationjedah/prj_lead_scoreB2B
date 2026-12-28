@@ -1,4 +1,4 @@
-import pandas as pd
+# Test de déclenchement CI GitHub Actionsimport pandas as pd
 import pytest
 
 # Schémas minimaux attendus pour chaque source brute
