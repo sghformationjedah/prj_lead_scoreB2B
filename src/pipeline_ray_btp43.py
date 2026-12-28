@@ -61,11 +61,11 @@ def fix_encoding(val: str) -> str:
     if pd.isna(val):
         return ""
     s = str(val).strip()
+    s = s.replace("’", "'").replace("\xa0", " ")
     try:
         s = s.encode("latin1").decode("utf-8")
     except (UnicodeEncodeError, UnicodeDecodeError):
         pass
-    s = s.replace("’", "'").replace("\xa0", " ")
     return re.sub(r"\s+", " ", s).strip()
 
 

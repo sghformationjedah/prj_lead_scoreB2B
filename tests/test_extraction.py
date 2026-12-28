@@ -1,41 +1,52 @@
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
 import pytest
-import pandas as pd
+
+# Permet d'importer les scripts situés dans src/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from download_bilans import download_bilans
+from download_bodacc import PARAMS, parse_json_col
+from download_sirene import URL as SIRENE_URL
 
 
-# Schémas minimaux attendus pour chaque source brute
-REQUIRED_COLS = {
-    "sirene": {"siren", "dateCreationUniteLegale", "etatAdministratifUniteLegale"},
-    "etablissement": {"siren", "siret", "codePostalEtablissement"},
-    "bilans": {"siren", "date_cloture_exercice", "chiffre_d_affaires"},
-    "bodacc": {"siren", "dateparution", "familleavis"},
-}
-
-# Test de déclenchement CI GitHub Actions
-
-@pytest.mark.parametrize("source,expected_cols", REQUIRED_COLS.items())
-def test_extraction_schema_contract(source, expected_cols):
-    """Vérifie que chaque source extraite contient bien les colonnes critiques."""
-    # Exemple de mini-lot simulé représentatif de chaque source
-    mock_data = {
-        "sirene": pd.DataFrame(columns=list(REQUIRED_COLS["sirene"])),
-        "etablissement": pd.DataFrame(columns=list(REQUIRED_COLS["etablissement"])),
-        "bilans": pd.DataFrame(columns=list(REQUIRED_COLS["bilans"])),
-        "bodacc": pd.DataFrame(columns=list(REQUIRED_COLS["bodacc"])),
+def test_parse_json_col_valid_string():
+    assert parse_json_col('{"nature": "Liquidation judiciaire"}') == {
+        "nature": "Liquidation judiciaire"
     }
-    missing = expected_cols - set(mock_data[source].columns)
-    assert not missing, f"Colonnes manquantes pour {source} : {missing}"
 
 
-def test_extracted_file_not_empty():
-    """Un fichier extrait vide (0 ligne) doit bloquer la suite du pipeline."""
-    df_sample = pd.DataFrame({
-        "siren": ["123456789"],
-        "dateCreationUniteLegale": ["2018-04-12"],
-    })
-    assert len(df_sample) > 0, "Le fichier extrait est vide."
+def test_parse_json_col_already_dict():
+    payload = {"nature": "Redressement judiciaire"}
+    assert parse_json_col(payload) == payload
 
 
-def test_siren_format_valid():
-    """Les SIREN extraits doivent être des chaînes de 9 chiffres."""
-    df_sample = pd.DataFrame({"siren": ["123456789", "987654321"]})
-    assert df_sample["siren"].str.fullmatch(r"\d{9}").all(), "Format SIREN invalide."
+def test_parse_json_col_invalid_and_none():
+    assert parse_json_col(None) == {}
+    assert parse_json_col("{json_invalide") == {}
+
+
+def test_bodacc_params_filter_collective_since_2016():
+    assert "familleavis = 'collective'" in PARAMS["where"]
+    assert "dateparution >= '2016-01-01'" in PARAMS["where"]
+
+
+def test_sirene_url_is_data_gouv():
+    assert SIRENE_URL.startswith("https://www.data.gouv.fr/")
+
+
+def test_download_bilans_rejects_html_response(tmp_path):
+    """Vérifie que download_bilans lève une erreur si le serveur renvoie du HTML."""
+    fake_resp = MagicMock()
+    fake_resp.headers = {"Content-Type": "text/html; charset=utf-8"}
+    fake_resp.raise_for_status.return_value = None
+    fake_resp.__enter__.return_value = fake_resp
+    fake_resp.__exit__.return_value = False
+
+    with (
+        patch("download_bilans.requests.get", return_value=fake_resp),
+        pytest.raises(ValueError, match="HTML"),
+    ):
+        download_bilans(url="https://example.com/fake", output_path=tmp_path / "out.parquet")

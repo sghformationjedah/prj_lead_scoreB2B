@@ -1,46 +1,98 @@
+import sys
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-def test_siren_uniqueness():
-    """Le dataset final doit contenir exactement 1 ligne par SIREN."""
-    df = pd.DataFrame({
-        "siren": ["123456789", "987654321", "456789123"],
-        "defaillance": [0, 1, 0],
+from merge_bilans_btp43 import compute_financial_features, parse_liasse_batch
+from pipeline_ray_btp43 import (
+    explode_bodacc_batch,
+    extract_departement_from_commune,
+    extract_departement_from_cp,
+    extract_unique_sirens,
+    fix_encoding,
+    normalize_text,
+)
+
+
+def test_fix_encoding_and_normalize_text():
+    raw = "ClÃ´ture  pour\xa0insuffisance d’actif"
+    assert fix_encoding(raw) == "Clôture pour insuffisance d'actif"
+    assert normalize_text(raw) == "cloture pour insuffisance d'actif"
+    assert fix_encoding(None) == ""
+
+
+def test_extract_unique_sirens():
+    assert extract_unique_sirens("123 456 789, 123456789 et 987654321") == [
+        "123456789",
+        "987654321",
+    ]
+    assert extract_unique_sirens(None) == []
+
+
+def test_extract_departements():
+    cps = pd.Series(["75001", "97100", "98800", "ABCDE"])
+    res_cp = extract_departement_from_cp(cps)
+    assert res_cp.iloc[:3].tolist() == ["75", "971", "988"]
+    assert pd.isna(res_cp.iloc[3])
+
+    communes = pd.Series(["2A004", "2B033", "97411", "12"])
+    res_com = extract_departement_from_commune(communes)
+    assert res_com.iloc[:3].tolist() == ["2A", "2B", "974"]
+    assert pd.isna(res_com.iloc[3])
+
+def test_explode_bodacc_batch_filters_avis_initial_and_admin():
+    batch = pd.DataFrame({
+        "dateparution": ["2024-01-10", "2024-02-10", "2024-03-10"],
+        "registre": ["123 456 789, 987654321", "111222333", "444555666"],
+        "typeavis_lib": ["Avis initial", "Avis rectificatif", "Avis initial"],
+        "jugement_nature": [
+            "Ouverture d'une procédure de redressement judiciaire",
+            "Liquidation judiciaire",
+            "Dépôt de l'état des créances",
+        ],
     })
-    assert df["siren"].is_unique, "Des doublons de SIREN ont été détectés."
+    out = explode_bodacc_batch(batch)
+    # L'avis rectificatif est exclu ; la 1re ligne produit 2 SIREN ; l'acte admin est marqué 0
+    assert len(out) == 3
+    assert out[out["siren"] == "123456789"]["est_acte_proc"].iloc[0] == 1
+    assert out[out["siren"] == "444555666"]["est_acte_proc"].iloc[0] == 0
 
 
-def test_delta_ca_pct_bounds():
-    """Le ratio de variation du CA doit rester borné entre -1.0 et 3.0."""
-    df = pd.DataFrame({"delta_ca_pct": [-1.0, -0.25, 0.15, 1.8, 3.0]})
-    assert df["delta_ca_pct"].between(-1.0, 3.0).all()
-
-
-def test_anti_leakage_bilans_dates():
-    """Pour une entreprise défaillante, aucun bilan post-procédure ne doit être conservé."""
-    df = pd.DataFrame({
-        "siren": ["111111111", "222222222"],
-        "defaillance": [1, 0],
-        "date_cloture_exercice": pd.to_datetime(["2024-12-31", "2025-12-31"]),
-        "date_premiere_procedure": pd.to_datetime(["2025-06-15", pd.NaT]),
+def test_parse_liasse_batch_extracts_cerfa():
+    batch = pd.DataFrame({
+        "siren": ["123456789"],
+        "date_cloture_exercice": ["2024-12-31"],
+        "type_bilan": ["C"],
+        "confidentiality": ["0"],
+        "liasse": [[("FL", "100000"), ("DI", "10000"), ("CJ", "50000")]],
     })
-    defaillantes = df[df["defaillance"] == 1]
-    assert (defaillantes["date_cloture_exercice"] < defaillantes["date_premiere_procedure"]).all()
+    out = parse_liasse_batch(batch)
+    assert out["chiffre_affaires"].iloc[0] == 100000.0
+    assert out["resultat_net"].iloc[0] == 10000.0
+    assert out["total_actif"].iloc[0] == 50000.0
+    assert np.isnan(out["tresorerie"].iloc[0])
 
 
-def test_age_entreprise_rule():
-    """age_entreprise_ans doit être positif et figé si est_liquidation_fermeture == 1."""
-    df = pd.DataFrame({
-        "date_creation": pd.to_datetime(["2015-01-01", "2020-01-01"]),
-        "date_derniere_procedure": pd.to_datetime(["2023-01-01", pd.NaT]),
-        "est_liquidation_fermeture": [1, 0],
+def test_compute_financial_features_uniqueness_and_bounds():
+    df_b = pd.DataFrame({
+        "siren": ["123456789", "123456789"],
+        "date_cloture_exercice": pd.to_datetime(["2023-12-31", "2024-12-31"]),
+        "type_bilan": ["C", "C"],
+        "confidentiality": ["0", "0"],
+        "chiffre_affaires": [100.0, 10000.0],  # forte hausse -> doit être bornée à 3.0
+        "resultat_net": [-10.0, 500.0],
+        "total_actif": [200.0, 5000.0],
+        "capitaux_propres": [50.0, 2000.0],
+        "tresorerie": [10.0, 1000.0],
+        "dettes_totales": [150.0, 3000.0],
+        "emprunts_dettes_fin": [50.0, 1000.0],
     })
-    ref_date = pd.Timestamp("2026-12-28")
-    effective_end = df["date_derniere_procedure"].where(
-        df["est_liquidation_fermeture"] == 1, ref_date
-    )
-    ages = (effective_end - df["date_creation"]).dt.days / 365.25
-
-    assert (ages >= 0).all()
-    assert pytest.approx(ages.iloc[0], abs=0.05) == 8.0
+    out = compute_financial_features(df_b)
+    assert len(out) == 1
+    assert out["nb_bilans_hist"].iloc[0] == 2
+    assert out["nb_exercices_perte"].iloc[0] == 1.0
+    assert pytest.approx(out["delta_ca_pct_last"].iloc[0]) == 3.0

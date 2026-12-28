@@ -1,4 +1,5 @@
 from pathlib import Path
+
 import requests
 
 URL = "https://www.data.gouv.fr/fr/datasets/r/350182c9-148a-46e0-8389-76c2ec1374a3"

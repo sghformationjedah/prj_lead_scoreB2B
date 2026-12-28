@@ -1,4 +1,5 @@
 from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import ray
@@ -27,7 +28,7 @@ def parse_liasse_batch(batch: pd.DataFrame) -> pd.DataFrame:
         if liasse is not None:
             try:
                 d = dict(liasse)
-            except Exception:
+            except (TypeError, ValueError):
                 d = {}
         row_vals = {}
         for col_name, cerfa_code in CERFA_MAP.items():
