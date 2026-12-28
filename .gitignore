@@ -1,0 +1,21 @@
+# Secrets & variables d'environnement
+.env
+*.env
+
+# Environnements Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Données volumineuses & artefacts locaux
+data/raw/
+data/processed/
+*.parquet
+*.csv
+*.joblib
+mlruns/
+
+# Système / IDE
+.DS_Store
+.vscode/

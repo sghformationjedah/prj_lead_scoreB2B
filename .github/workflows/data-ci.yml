@@ -1,0 +1,42 @@
+name: ScoreB2B Data CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "src/pipeline_ray_btp43.py"
+      - "src/merge_bilans_btp43.py"
+      - "src/download_*.py"
+      - "tests/**"
+      - ".github/workflows/data-ci.yml"
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  test-data-pipeline:
+    name: Lint & Tests Pipeline Données
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest ruff pandas numpy
+
+      - name: Lint code (ruff)
+        run: ruff check src/pipeline_ray_btp43.py tests/ --exit-zero
+
+      - name: Run extraction tests (pytest)
+        run: pytest tests/test_extraction.py -v
+
+      - name: Run pipeline tests (pytest)
+        run: pytest tests/test_pipeline.py -v
